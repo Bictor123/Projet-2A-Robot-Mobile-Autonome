@@ -18,7 +18,7 @@ test de la communication complète RP ----(UART)---> STM32 ---(I2C)--> MD25.
 
 test sur grande distance | Romain Victor |
 préparation de la soutenance (PPT, flyer, auto evaluation, rapport)
-test de la communication complète RP ----(UART)---> STM32 ---(I2C)--> MD25  |Isabelle|
+test de la communication complète RP ----(I2C)---> STM32 ---(UART)--> MD25  |Isabelle|
 
 
 **Travail réalisé**(Bryan)

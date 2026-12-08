@@ -1,0 +1,508 @@
+/* USER CODE BEGIN Header */
+/**
+ ******************************************************************************
+ * @file           : main.c
+ * @brief          : Robot MD25 - avance, virages, arret (STM32L432KC)
+ ******************************************************************************
+ */
+/* USER CODE END Header */
+/* Includes ------------------------------------------------------------------*/
+#include "main.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+/* Private includes ----------------------------------------------------------*/
+/* USER CODE BEGIN Includes */
+
+/* USER CODE END Includes */
+
+/* Private typedef -----------------------------------------------------------*/
+/* USER CODE BEGIN PTD */
+typedef enum {
+	ETAT_AVANCER,
+	ETAT_TOURNER_DROITE_90,
+	ETAT_TOURNER_GAUCHE_90,
+	ETAT_ARRET,
+	ETAT_RECULER,
+	chemin_de_bz
+} EtatRobot;
+/* USER CODE END PTD */
+
+/* Private define ------------------------------------------------------------*/
+/* USER CODE BEGIN PD */
+#define RATIO_E2   1.0f   // ticks e1 / ticks e2 pour la même distance
+#define MD25_REG_ENC1        0x02   // encodeur 1 : registres 2 à 5, encodeur 2 : 6 à 9
+#define MD25_CMD_RESET_ENC   0x20   // remet les 2 compteurs à zéro
+
+#define TICKS_PAR_TOUR       360.0f // EMG30 : à vérifier dans la datasheet de vos moteurs
+#define DIAMETRE_ROUE_M      0.068f*1.4  //le 1.4 est une correctionexperimentale
+#define DIST_PAR_TICK        (3.14159265f * DIAMETRE_ROUE_M / TICKS_PAR_TOUR)
+#define MD25_I2C_ADDR        0xB0
+
+// Registres MD25
+#define MD25_REG_SPEED1      0x00
+#define MD25_REG_SPEED2      0x01
+#define MD25_REG_CMD         0x10
+
+// Commandes du registre 16 (0x10)
+#define MD25_CMD_TIMEOUT_OFF 0x32   // desactive le timeout de 2 s
+#define MD25_CMD_TIMEOUT_ON  0x33   // active le timeout de 2 s (securite)
+
+#define DUREE_ETAT_AVANCER   10000  // ms
+#define DUREE_VIRAGE_90_MS   1350   // ms (valeur mesuree empiriquement)
+
+#define LED_PORT             GPIOB
+#define LED_PIN              GPIO_PIN_3
+
+#define MD25_REG_VOLT        0x0A   // tension batterie (x10)
+#define MD25_REG_CUR1        0x0B   // courant moteur 1 (x10)
+#define MD25_REG_CUR2        0x0C   // courant moteur 2 (x10)
+
+#define MD25_CMD_REG_OFF  0x30   // désactive la régulation de vitesse
+#define MD25_CMD_REG_ON   0x31   // active la régulation de vitesse
+
+/* USER CODE END PD */
+
+/* Private macro -------------------------------------------------------------*/
+/* USER CODE BEGIN PM */
+
+/* USER CODE END PM */
+
+/* Private variables ---------------------------------------------------------*/
+I2C_HandleTypeDef hi2c1;
+
+UART_HandleTypeDef huart2;
+
+
+/* USER CODE BEGIN PV */
+
+/* USER CODE END PV */
+
+/* Private function prototypes -----------------------------------------------*/
+void SystemClock_Config(void);
+static void MX_GPIO_Init(void);
+static void MX_USART2_UART_Init(void);
+static void MX_I2C1_Init(void);
+/* USER CODE BEGIN PFP */
+
+
+/* USER CODE END PFP */
+
+/* Private user code ---------------------------------------------------------*/
+/* USER CODE BEGIN 0 */
+HAL_StatusTypeDef md25_ecrire(I2C_HandleTypeDef *hi2c, uint8_t reg, uint8_t val);
+HAL_StatusTypeDef md25_lire_encodeurs(I2C_HandleTypeDef *hi2c, int32_t *enc1, int32_t *enc2);
+HAL_StatusTypeDef md25_lire_alim(I2C_HandleTypeDef *hi2c, uint8_t *volt, uint8_t *cur1, uint8_t *cur2);
+void commander_moteurs(I2C_HandleTypeDef *hi2c, uint8_t vitesse_reg0, uint8_t vitesse_reg1);
+void avancer_distance(I2C_HandleTypeDef *hi2c, uint8_t v0, uint8_t v1,
+		float distance_m, uint32_t timeout_ms)
+{
+	int32_t e1 = 0, e2 = 0;
+	int32_t e1_prec = 0, e2_prec = 0;
+	uint8_t volt = 0, c1 = 0, c2 = 0;
+	char msg[128];
+
+	md25_ecrire(hi2c, MD25_REG_CMD, MD25_CMD_RESET_ENC);
+	HAL_Delay(10);
+
+	uint32_t debut = HAL_GetTick();
+	uint32_t t_prec = debut;
+
+	while ((HAL_GetTick() - debut) < timeout_ms) {
+		commander_moteurs(hi2c, v0, v1);
+
+		if (md25_lire_encodeurs(hi2c, &e1, &e2) == HAL_OK) {
+			uint32_t t = HAL_GetTick();
+			float dt = (float)(t - t_prec) / 1000.0f;   // secondes
+
+			// Distance de chaque roue (m), e2 ramené à l'échelle de e1
+			float d1 = fabsf((float)e1) * DIST_PAR_TICK;
+			float d2 = fabsf((float)e2) * DIST_PAR_TICK * RATIO_E2;
+			float d  = (d1 + d2) / 2.0f;
+			int32_t d_mm = (int32_t)(d * 1000.0f);
+
+			// Vitesse de chaque roue (mm/s)
+			int32_t v1_mms = 0, v2_mms = 0;
+			if (dt > 0.0f) {
+				v1_mms = (int32_t)(fabsf((float)(e1 - e1_prec)) * DIST_PAR_TICK * 1000.0f / dt);
+				v2_mms = (int32_t)(fabsf((float)(e2 - e2_prec)) * DIST_PAR_TICK * RATIO_E2 * 1000.0f / dt);
+			}
+			e1_prec = e1;
+			e2_prec = e2;
+			t_prec = t;
+
+			md25_lire_alim(hi2c, &volt, &c1, &c2);
+
+			int n = snprintf(msg, sizeof(msg),
+					"t=%lu ms | e1=%ld e2=%ld | d=%ld mm | v1=%ld v2=%ld mm/s | V=%u.%u V\r\n",
+					(unsigned long)(t - debut),
+					(long)e1, (long)e2,
+					(long)d_mm,
+					(long)v1_mms, (long)v2_mms,
+					(unsigned)(volt / 10), (unsigned)(volt % 10));
+			if (n > 0) {
+				HAL_UART_Transmit(&huart2, (uint8_t *)msg, (uint16_t)n, 50);
+			}
+
+			if (d >= distance_m) break;
+		}
+		HAL_Delay(30);
+	}
+
+	// Arrêt des moteurs dans tous les cas
+	for (int i = 0; i < 3; i++) {
+		commander_moteurs(hi2c, 128, 128);
+	}
+}
+
+void avancer_distance(I2C_HandleTypeDef *hi2c, uint8_t v0, uint8_t v1,float distance_m, uint32_t timeout_ms);
+// Relation inversee : y = (x + 118.9) / 1.93
+uint8_t calculer_y_depuis_x(uint8_t x, int8_t ajustement_fin);
+void maintenir_mouvement(I2C_HandleTypeDef *hi2c, uint8_t v0, uint8_t v1, uint32_t duree_ms);
+
+/* USER CODE END 0 */
+
+/**
+ * @brief  The application entry point.
+ * @retval int
+ */
+int main(void)
+{
+
+	/* USER CODE BEGIN 1 */
+
+	/* USER CODE END 1 */
+
+	/* MCU Configuration--------------------------------------------------------*/
+
+	/* Reset of all peripherals, Initializes the Flash interface and the Systick. */
+	HAL_Init();
+
+	/* USER CODE BEGIN Init */
+
+	/* USER CODE END Init */
+
+	/* Configure the system clock */
+	SystemClock_Config();
+
+	/* USER CODE BEGIN SysInit */
+
+	/* USER CODE END SysInit */
+
+	/* Initialize all configured peripherals */
+	MX_GPIO_Init();
+	MX_USART2_UART_Init();
+	MX_I2C1_Init();
+	/* USER CODE BEGIN 2 */
+	// md25_ecrire(&hi2c1, MD25_REG_CMD, MD25_CMD_REG_OFF);
+
+	// Flash de la LED a CHAQUE demarrage du programme :
+	// si elle flashe en boucle pendant que le robot roule, la carte redemarre (reset).
+	HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);
+	HAL_Delay(100);
+	HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);
+	__HAL_RCC_CLEAR_RESET_FLAGS();
+
+	int8_t ajustement_fin = 0;
+
+	// Valeurs de vitesse (128 = arret)
+	uint8_t stop      = 128;
+	uint8_t x_avant   = 106;
+	uint8_t x_arriere = 150;
+
+	// Initialisation : moteurs a l'arret
+	commander_moteurs(&hi2c1, stop, stop);
+
+	// Configuration du MD25 (registre 0x10)
+	// 0x33 : timeout de 2 s ACTIVE = SECURITE. Si la STM32 se bloque ou perd
+	// l'I2C, le MD25 coupe les moteurs tout seul au bout de 2 s.
+	// Le robot roule quand meme 10 s car maintenir_mouvement() renvoie la consigne.
+
+
+
+	//md25_ecrire(&hi2c1, MD25_REG_CMD, MD25_CMD_TIMEOUT_ON);
+	// HAL_Delay(10);
+	md25_ecrire(&hi2c1, MD25_REG_CMD, MD25_CMD_REG_OFF);
+
+	// Calcul des consignes pour la roue droite
+	uint8_t y_avant   = calculer_y_depuis_x(x_avant, ajustement_fin);
+	uint8_t y_arriere = calculer_y_depuis_x(x_arriere, ajustement_fin);
+
+	// Pause de stabilisation
+	HAL_Delay(200);
+
+	EtatRobot etat_actuel = ETAT_AVANCER;
+	/* USER CODE END 2 */
+
+	/* Infinite loop */
+	/* USER CODE BEGIN WHILE */
+	while (1)
+	{
+		/* USER CODE END WHILE */
+
+		/* USER CODE BEGIN 3 */
+		switch (etat_actuel) {
+		case chemin_de_bz:
+			avancer_distance(&hi2c1, x_avant, y_avant, 0.5f, 1500);
+/*			maintenir_mouvement(&hi2c1, x_avant, y_arriere, DUREE_VIRAGE_90_MS);
+			maintenir_mouvement(&hi2c1, x_avant, y_arriere, DUREE_VIRAGE_90_MS);
+			avancer_distance(&hi2c1, -x_avant, -y_avant, 0.5f, 1500);
+			maintenir_mouvement(&hi2c1, x_arriere, y_avant, DUREE_VIRAGE_90_MS);
+			maintenir_mouvement(&hi2c1, x_arriere, y_avant, DUREE_VIRAGE_90_MS);
+			maintenir_mouvement(&hi2c1, x_arriere, y_avant, DUREE_VIRAGE_90_MS);
+			maintenir_mouvement(&hi2c1, x_arriere, y_avant, DUREE_VIRAGE_90_MS); */
+			etat_actuel = ETAT_ARRET;
+
+
+
+
+		case ETAT_AVANCER:
+			// maintenir_mouvement(&hi2c1, x_avant, y_avant, distance_ETAT_AVANCER, timeout);
+			avancer_distance(&hi2c1, x_avant, y_avant, 0.5f, 15000);
+			// Fin du delai : on coupe les moteurs tout de suite (3 envois pour etre sur)
+			for (int i = 0; i < 3; i++) {
+				commander_moteurs(&hi2c1, stop, stop);
+			}
+			etat_actuel = ETAT_ARRET;
+			break;
+
+		case ETAT_TOURNER_GAUCHE_90:
+			maintenir_mouvement(&hi2c1, x_avant, y_arriere, DUREE_VIRAGE_90_MS);
+
+			for (int i = 0; i < 3; i++) {
+				commander_moteurs(&hi2c1, stop, stop);
+			}
+			etat_actuel = ETAT_ARRET;
+			break;
+
+		case ETAT_TOURNER_DROITE_90:
+			maintenir_mouvement(&hi2c1, x_arriere, y_avant, DUREE_VIRAGE_90_MS);
+
+			for (int i = 0; i < 3; i++) {
+				commander_moteurs(&hi2c1, stop, stop);
+			}
+			etat_actuel = ETAT_ARRET;
+			break;
+		case ETAT_RECULER:
+			// maintenir_mouvement(&hi2c1, x_avant, y_avant, distance_ETAT_AVANCER, timeout);
+			avancer_distance(&hi2c1, 128+128-x_avant, 128+128-y_avant, 0.5f, 15000);
+			// Fin du delai : on coupe les moteurs tout de suite (3 envois pour etre sur)
+			for (int i = 0; i < 3; i++) {
+				commander_moteurs(&hi2c1, stop, stop);
+			}
+			etat_actuel = ETAT_ARRET;
+			break;
+
+		case ETAT_ARRET:
+		default:
+			// On renvoie "stop" en continu : si un envoi echoue, le suivant rattrape
+			commander_moteurs(&hi2c1, stop, stop);
+			HAL_Delay(100);
+			break;
+		}
+	}
+	/* USER CODE END 3 */
+}
+
+/**
+ * @brief System Clock Configuration
+ * @retval None
+ */
+void SystemClock_Config(void)
+{
+	RCC_OscInitTypeDef RCC_OscInitStruct = {0};
+	RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
+
+	/** Configure the main internal regulator output voltage
+	 */
+	if (HAL_PWREx_ControlVoltageScaling(PWR_REGULATOR_VOLTAGE_SCALE1) != HAL_OK)
+	{
+		Error_Handler();
+	}
+
+	/** Configure LSE Drive Capability
+	 */
+	HAL_PWR_EnableBkUpAccess();
+	__HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW);
+
+	/** Initializes the RCC Oscillators according to the specified parameters
+	 * in the RCC_OscInitTypeDef structure.
+	 */
+	RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_LSE|RCC_OSCILLATORTYPE_MSI;
+	RCC_OscInitStruct.LSEState = RCC_LSE_ON;
+	RCC_OscInitStruct.MSIState = RCC_MSI_ON;
+	RCC_OscInitStruct.MSICalibrationValue = 0;
+	RCC_OscInitStruct.MSIClockRange = RCC_MSIRANGE_6;
+	RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
+	RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_MSI;
+	RCC_OscInitStruct.PLL.PLLM = 1;
+	RCC_OscInitStruct.PLL.PLLN = 40;
+	RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV7;
+	RCC_OscInitStruct.PLL.PLLQ = RCC_PLLQ_DIV2;
+	RCC_OscInitStruct.PLL.PLLR = RCC_PLLR_DIV2;
+	if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
+	{
+		Error_Handler();
+	}
+
+	/** Initializes the CPU, AHB and APB buses clocks
+	 */
+	RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
+			|RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
+	RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
+	RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
+	RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
+	RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
+
+	if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_4) != HAL_OK)
+	{
+		Error_Handler();
+	}
+
+	/** Enable MSI Auto calibration
+	 */
+	HAL_RCCEx_EnableMSIPLLMode();
+}
+
+/**
+ * @brief I2C1 Initialization Function
+ * @param None
+ * @retval None
+ */
+static void MX_I2C1_Init(void)
+{
+
+	/* USER CODE BEGIN I2C1_Init 0 */
+
+	/* USER CODE END I2C1_Init 0 */
+
+	/* USER CODE BEGIN I2C1_Init 1 */
+
+	/* USER CODE END I2C1_Init 1 */
+	hi2c1.Instance = I2C1;
+	hi2c1.Init.Timing = 0x10D19CE4;
+	hi2c1.Init.OwnAddress1 = 0;
+	hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+	hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+	hi2c1.Init.OwnAddress2 = 0;
+	hi2c1.Init.OwnAddress2Masks = I2C_OA2_NOMASK;
+	hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+	hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+	if (HAL_I2C_Init(&hi2c1) != HAL_OK)
+	{
+		Error_Handler();
+	}
+
+	/** Configure Analogue filter
+	 */
+	if (HAL_I2CEx_ConfigAnalogFilter(&hi2c1, I2C_ANALOGFILTER_ENABLE) != HAL_OK)
+	{
+		Error_Handler();
+	}
+
+	/** Configure Digital filter
+	 */
+	if (HAL_I2CEx_ConfigDigitalFilter(&hi2c1, 0) != HAL_OK)
+	{
+		Error_Handler();
+	}
+	/* USER CODE BEGIN I2C1_Init 2 */
+
+	/* USER CODE END I2C1_Init 2 */
+
+}
+
+/**
+ * @brief USART2 Initialization Function
+ * @param None
+ * @retval None
+ */
+static void MX_USART2_UART_Init(void)
+{
+  huart2.Instance = USART2;
+  huart2.Init.BaudRate = 115200;
+  huart2.Init.WordLength = UART_WORDLENGTH_8B;
+  huart2.Init.StopBits = UART_STOPBITS_1;
+  huart2.Init.Parity = UART_PARITY_NONE;
+  huart2.Init.Mode = UART_MODE_TX_RX;
+  huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart2.Init.OverSampling = UART_OVERSAMPLING_16;
+  huart2.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
+  huart2.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_NO_INIT;
+  if (HAL_UART_Init(&huart2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+/**
+ * @brief GPIO Initialization Function
+ * @param None
+ * @retval None
+ */
+static void MX_GPIO_Init(void)
+{
+	GPIO_InitTypeDef GPIO_InitStruct = {0};
+	/* USER CODE BEGIN MX_GPIO_Init_1 */
+
+	/* USER CODE END MX_GPIO_Init_1 */
+
+	/* GPIO Ports Clock Enable */
+	__HAL_RCC_GPIOC_CLK_ENABLE();
+	__HAL_RCC_GPIOA_CLK_ENABLE();
+	__HAL_RCC_GPIOB_CLK_ENABLE();
+
+	/*Configure GPIO pin Output Level */
+	HAL_GPIO_WritePin(GPIOB, GPIO_PIN_3, GPIO_PIN_RESET);
+
+	/*Configure GPIO pin : PB3 */
+	GPIO_InitStruct.Pin = GPIO_PIN_3;
+	GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+	GPIO_InitStruct.Pull = GPIO_NOPULL;
+	GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+	HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+	/* USER CODE BEGIN MX_GPIO_Init_2 */
+
+	/* USER CODE END MX_GPIO_Init_2 */
+}
+
+/* USER CODE BEGIN 4 */
+
+/* USER CODE END 4 */
+
+/**
+ * @brief  This function is executed in case of error occurrence.
+ * @retval None
+ */
+void Error_Handler(void)
+{
+	/* USER CODE BEGIN Error_Handler_Debug */
+	// Derniere tentative d'arret des moteurs avant de se bloquer
+	uint8_t stop_val = 128;
+	HAL_I2C_Mem_Write(&hi2c1, MD25_I2C_ADDR, MD25_REG_SPEED1, I2C_MEMADD_SIZE_8BIT, &stop_val, 1, 50);
+	HAL_I2C_Mem_Write(&hi2c1, MD25_I2C_ADDR, MD25_REG_SPEED2, I2C_MEMADD_SIZE_8BIT, &stop_val, 1, 50);
+
+	__disable_irq();
+	while (1)
+	{
+		// LED qui clignote vite = le programme est dans Error_Handler
+		HAL_GPIO_TogglePin(LED_PORT, LED_PIN);
+		for (volatile uint32_t i = 0; i < 400000; i++) { }
+	}
+	/* USER CODE END Error_Handler_Debug */
+}
+#ifdef USE_FULL_ASSERT
+/**
+ * @brief  Reports the name of the source file and the source line number
+ *         where the assert_param error has occurred.
+ * @param  file: pointer to the source file name
+ * @param  line: assert_param error line source number
+ * @retval None
+ */
+void assert_failed(uint8_t *file, uint32_t line)
+{
+	/* USER CODE BEGIN 6 */
+	/* USER CODE END 6 */
+}
+#endif /* USE_FULL_ASSERT */

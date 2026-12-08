@@ -21,4 +21,17 @@ préparation de la soutenance (PPT, flyer, auto evaluation, rapport)
 test de la communication complète RP ----(UART)---> STM32 ---(I2C)--> MD25  |Isabelle|
 
 
+**Travail réalisé**(Bryan)
+- Analyse du schéma de principe du prof : la Pi lit `/cmd_vel` et transmet la consigne à la STM32, qui calcule la vitesse de chaque roue et commande la MD25.
+- Choix de la liaison Pi ↔ STM32 : **UART** via le port USB de la Nucleo-F411RE (USART2, 115200 bauds, 8N1).
+- Rédaction du protocole de communication
+- Installation de l'environnement STM32 dans la VM : STM32CubeIDE 2.3.0 et STM32CubeMX 6.19.0.
+- Début de la création du projet STM32 dans STM32CubeMX (téléchargement du paquet STM32Cube FW_F4).
+
+**Prochaines étapes**
+- Importer le projet dans STM32CubeIDE et valider le flashage (clignotement de la LED).
+- Tester la réception sur l'UART (écho des messages), puis le décodage de `V v w` et le calcul des vitesses des roues.
+- Tester le nœud `nav_monitor.py` avec la STM32.
+
+
 Rapport rédigé par Romain, rédacteur du reporting de projet.

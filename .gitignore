@@ -22,3 +22,8 @@ __pycache__/
 # CAD temporary files
 ~$*.sldprt
 ~$*.sldasm
+ydlidar_ros2_ws/build/
+ydlidar_ros2_ws/install/
+ydlidar_ros2_ws/log/
+__pycache__/
+*.pyc

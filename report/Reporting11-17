@@ -9,6 +9,10 @@ Fait cette séance :
       - 2e test : communication UART stm32-RPi5 avec les gpio de la RPi5 et alimentation stlink avec un autre pc
 -Test des codes pour voir si le robot réalise le chemin souhaité et ajustement du code pour que la distance mesurée soit la même que la distance commandée.
 
+- Apprendre l'écriture des noeuds liDAR 
+- Ecrire un noeud ROS2 en python qui peut lire le topic de sortie de l'algorithme de navigation 'cmd-vel' 
+- Tester et vérifier que le noeud renvoie les vitesses de rotation et de translation pour le déplacement du LiDAR.
+
 A faire prochaine séance : 
 
 -Tester les timeouts de la MD25.

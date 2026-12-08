@@ -10,8 +10,7 @@ Reprendre les soudures pour que le robot roule correctement | Victor et Romain |
 
 Colle + vis pour maintenir la roue droite qui s'était détaché. 
 adaptation du code pour pouvoir avancer reculer pivoter.
-
-
+test de la communication complète RP ----(UART)---> STM32 ---(I2C)--> MD25.
 
 ## À faire pour la prochaine séance
 
@@ -19,7 +18,7 @@ adaptation du code pour pouvoir avancer reculer pivoter.
 
 test sur grande distance | Romain Victor |
 préparation de la soutenance (PPT, flyer, auto evaluation, rapport)
-
+test de la communication complète RP ----(UART)---> STM32 ---(I2C)--> MD25  |Isabelle|
 
 
 Rapport rédigé par Romain, rédacteur du reporting de projet.

@@ -1,28 +1,53 @@
-impact environementaux et societaux
+# Rapport RSE – Robot mobile SLAM lidar (Projet 2A)
 
-1) globaux
-projet dans les salles de l'ensea
-utilisation de logiciels (github, onshape, etc...)
-impact environnemental des deplacements/transports
-2) par taches (environnementaux)
-impact : 
-- du prototype (impression 3D, soudure, alimentation)
-- du robot (impression, moteurs, pcb, soudure, alimentation, batterie (aussi plus bas), roues)
-- des cartes (raspberry, stm, md25, drivers)
-- des capteurs (lidar, imu, encodeurs, camera live, application mobile, IHM, minimap en temps réel)
-- des programmes/algorithmes utilisé (ROS, Gazebo, STM32, VM, (Raspberry), SLAM, Nav2)
-Alimentation : cables d alimentation, batterie, cables pour lier les cartes/capteurs
-(Origines des matériaux utilisé pour les cartes de commandes)
+25/11/2026 -- Mise à jour
 
-recyclabilité : faire des pièces détachées pour faciliter la réparation
-dechets des impressions 3D?
-des materiaux electroniques (capteurs, cartes)
+L'impact environnemental du projet vient surtout de la **fabrication et du transport des composants**, venus en grande partie d'Asie. L'électricité consommée pendant le projet pèse peu, car l'électricité française est peu carbonée.
 
+**Le projet en une phrase :** un robot mobile qui se repère et cartographie une pièce grâce à un lidar YDLidar, une carte de calcul et des logiciels libres sous ROS 2 (rf2o, slam_toolbox).
 
+## 1. Consommation d'énergie
 
-Societaux :
-evite les humains, pas de degats humain/matériaux
-camera live : fuites de données
-application adapté pour tous (simple, daltonien, malvoyant, malentendant, probleme moteur)
-Bruit des moteurs, visuel du robot
-(Origines des matériaux utilisé pour les cartes de commandes)
+| Source | Utilisation dans le projet | Ordre de grandeur | Comment réduire |
+| --- | --- | --- | --- |
+| PC de l'équipe | Programmation, visualisation RViz, CAO | 30 à 60 W par PC portable | Éteindre ou mettre en veille ; ne pas lancer RViz quand ce n'est pas utile |
+| Serveurs distants (GitHub, Onshape) | Stockage du code et des pièces CAO dans des data centers | Faible par personne, mais les serveurs tournent en permanence | Supprimer les fichiers lourds inutiles, éviter les doublons |
+| Générateur / alimentation de labo | Alimenter le robot pendant les tests | Quelques dizaines de W | L'éteindre entre deux essais |
+| Robot (lidar + carte de calcul) | Fonctionnement du robot | Environ 5 à 10 W | Lidar réglé à basse fréquence (6 Hz) |
+
+## 2. Transports utilisés par l'équipe
+
+Les déplacements de l'équipe concernent le trajet vers l'école et les achats de matériel. Pour un même trajet, une voiture avec une seule personne émet beaucoup plus que le train, le tram, le bus ou le vélo.
+
+- **Modes utilisés :** [à compléter : transports en commun, vélo, marche, voiture…]
+- **Bonnes pratiques :** travailler à distance quand c'est possible (le code est sur GitHub et la CAO sur Onshape), grouper les déplacements en magasin.
+
+## 3. Matières premières et provenance des composants
+
+| Composant | Matières premières principales | Provenance |
+| --- | --- | --- |
+| Lidar YDLidar | Plastique, cuivre, silicium, diode laser, aimants aux terres rares (moteur) | Chine (Shenzhen) |
+| Carte de calcul (ex. Raspberry Pi) | Silicium, cuivre, étain, or, fibre de verre | Assemblée au Royaume-Uni ou en Asie, puces fabriquées en Asie |
+| Batterie | Lithium, cobalt, nickel, graphite | Cellules surtout fabriquées en Chine ; minerais d'Australie, du Chili, de RD Congo |
+| Moteurs et câbles | Cuivre, acier, aimants aux terres rares | Chine principalement |
+| Châssis | Plastique (impression 3D) ou aluminium | [à compléter] |
+
+Certains de ces métaux sont **critiques** : leur extraction pollue les sols et l'eau, consomme beaucoup d'énergie et se fait parfois dans de mauvaises conditions de travail (cobalt en RD Congo, par exemple).
+
+## 4. Transport des composants
+
+La plupart des composants viennent d'Asie, à environ 10 000 km. Les petits colis commandés en ligne voyagent souvent **par avion**, le mode de transport qui émet le plus par kilo transporté. Le bateau émet beaucoup moins mais prend plusieurs semaines.
+
+- **Comment réduire :** grouper les commandes en un seul envoi, acheter chez des revendeurs qui ont du stock en Europe, et réutiliser le matériel déjà disponible à l'école.
+
+## 5. Impacts sociétaux
+
+- **Positif :** la cartographie par robot peut éviter à des humains d'aller dans des zones dangereuses, et la robotique devient accessible grâce à du matériel bon marché et des logiciels libres.
+- **Vie privée :** le lidar ne filme personne, mais les cartes enregistrées montrent le plan des lieux. Il faut les garder privées.
+- **Sécurité :** un robot qui se perd peut heurter quelqu'un. Il faut un arrêt d'urgence et une vitesse limitée.
+- **Conditions de travail :** l'extraction des minerais et la fabrication en Asie posent des questions sur les conditions de travail.
+- **Accessibilité (si une application mobile pilote le robot) :** l'application doit rester utilisable par les personnes daltoniennes ou malvoyantes. Concrètement : ne jamais transmettre une information par la couleur seule (ajouter une icône ou un texte, par exemple « Obstacle » en plus du rouge), garder un bon contraste entre le texte et le fond, permettre d'agrandir le texte, et rendre l'application compatible avec les lecteurs d'écran (VoiceOver sur iPhone, TalkBack sur Android). Pour la carte affichée, choisir des couleurs lisibles par les daltoniens (éviter d'opposer rouge et vert).
+
+## Conclusion
+
+Le projet est plutôt sobre : il n'utilise qu'un seul capteur bon marché et des logiciels libres. Pour réduire encore son impact, les trois gestes les plus efficaces sont de **réutiliser le matériel**, de **grouper les commandes** et d'**éteindre les équipements** quand on ne s'en sert pas.
